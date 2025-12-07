@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Random Video Call</title>
+<style>
+body { font-family: Arial; text-align: center; }
+video { width: 45%; background: #000; margin: 5px; }
+button { padding: 10px 20px; margin: 10px; }
+</style>
+</head>
+<body>
+
+<h2>Random Video Call</h2>
+<button onclick="start()">Cari Partner</button>
+
+<div>
+  <video id="local" autoplay playsinline muted></video>
+  <video id="remote" autoplay playsinline></video>
+</div>
+
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<script>
+let socket = io("YOUR_RAILWAY_SERVER_URL"); // ← ini nanti diganti
+let pc;
+let localStream;
+
+async function start() {
+  localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  document.getElementById("local").srcObject = localStream;
+
+  setupPeer();
+
+  socket.emit("find");
+}
+
+function setupPeer() {
+  pc = new RTCPeerConnection();
+
+  localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+
+  pc.ontrack = (e) => {
+    document.getElementById("remote").srcObject = e.streams[0];
+  };
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      socket.emit("signal", { to: partnerId, signal: { candidate: e.candidate } });
+    }
+  };
+}
+
+let partnerId = null;
+
+socket.on("match", async (id) => {
+  partnerId = id;
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+
+  socket.emit("signal", { to: id, signal: { offer } });
+});
+
+socket.on("signal", async (data) => {
+  if (data.signal.offer) {
+    partnerId = data.from;
+
+    await pc.setRemoteDescription(new RTCSessionDescription(data.signal.offer));
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+
+    socket.emit("signal", { to: partnerId, signal: { answer } });
+
+  } else if (data.signal.answer) {
+    await pc.setRemoteDescription(new RTCSessionDescription(data.signal.answer));
+  } else if (data.signal.candidate) {
+    try {
+      await pc.addIceCandidate(new RTCIceCandidate(data.signal.candidate));
+    } catch (err) {}
+  }
+});
+</script>
+
+</body>
+</html>
